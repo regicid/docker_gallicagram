@@ -3060,58 +3060,49 @@ willisation <- function(input,will){
                contexte_droit=character(), 
                stringsAsFactors=FALSE) 
   colnames(c)=c("Titre du journal","Date de publication","Contexte gauche","Pivot","Contexte droit")
+  # Même chemin que gallicagram_react : la liste des documents vient de la route
+  # occurrences_no_context de l'API, puis le contexte de chaque document de /api/context
+  # (l'ancienne route gallicaRecords ne répond plus)
+  filtres = list()
+  if(isolate(input$doc_type)==1){filtres$source="periodical"}
+  if(isolate(input$doc_type)==2){filtres$source="book"}
+  if(isolate(input$doc_type) %in% 66:76){
+    codes = c("cb34355551z","cb327877302","cb32747578p","cb327986698","cb34452336z","cb34431794k","cb32895690j","cb34419111x","cb34378481r","cb39294634r","cb34448033b")
+    names(codes) = as.character(66:76)
+    filtres$source="periodical"
+    filtres$codes=unname(codes[as.character(isolate(input$doc_type))])
+  }
+  terme = str_trim(URLdecode(word))
+  if(str_detect(terme," ")){terme=str_c('"',terme,'"')}
+  periode = list(year=str_extract(fromm,"...."))
+  if(mois!=""){periode$month=as.integer(str_remove(mois,"&month="))}
+  wurl<<-str_c("https://www.gallicagrapher.com/context?",paste(names(c(list(terms=terme,sort="relevance"),periode,filtres)),sapply(c(list(terms=terme,sort="relevance"),periode,filtres),URLencode,reserved=TRUE),sep="=",collapse="&"))
+  show_spinner(spin_id = "contexte")
+  
   pages = 0
   if(nchar(input$apikey)>0){pages = 0:3}
   for (i in pages) {
-    
-    if(isolate(input$doc_type==1)){
-      will_url=str_c("https://shiny.ens-paris-saclay.fr/guni/api/gallicaRecords?terms=%22",URLencode(word),"%22&source=periodical&sort=relevance&year=",str_extract(fromm,"...."),mois,"&row_split=true&cursor=",i,"0")
+    r = tryCatch(GET(str_c(api_base,"/api/occurrences_no_context"),query=c(list(terms=terme,limit=10,cursor=i*10,sort="relevance"),periode,filtres),timeout(60)),error=function(e) NULL)
+    if(is.null(r) || status_code(r)!=200){
+      if(i==0){return(NULL)}
+      break
     }
-    if(isolate(input$doc_type==2)){
-      will_url=str_c("https://shiny.ens-paris-saclay.fr/guni/api/gallicaRecords?terms=%22",URLencode(word),"%22&source=book&sort=relevance&year=",str_extract(fromm,"...."),mois,"&row_split=true&cursor=",i,"0")
-    }
-    if(isolate(input$doc_type)==56){
-      will_url=str_c("https://shiny.ens-paris-saclay.fr/guni/api/gallicaRecords?terms=%22",URLencode(word),"%22&sort=relevance&year=",str_extract(fromm,"...."),mois,"&row_split=true&cursor=",i,"0")
-    }
-    if(isolate(input$doc_type) %in% 66:76){
-      codes = c("cb34355551z","cb327877302","cb32747578p","cb327986698","cb34452336z","cb34431794k","cb32895690j","cb34419111x","cb34378481r","cb39294634r","cb34448033b")
-      names(codes) = as.character(66:76)
-      will_url=str_c("https://gallica-grapher.ew.r.appspot.com/api/gallicaRecords?terms=",URLencode(word),"&source=periodical&sort=relevance&year=",str_extract(fromm,"...."),mois,"&row_split=true&cursor=",i,"0&codes=",codes[as.character(input$doc_type)])
-      print(word)
-      print(fromm)
-      print(mois)
-    }
-    will_url=URLencode(will_url)
-    will_url = str_replace_all(will_url,pattern=" ",replacement = "%20")
-    wurl<<-will_url
-    print(will_url)
-    show_spinner(spin_id = "contexte")
-    a<-tryCatch({fromJSON(will_url)%>%data.frame()},error=function(cond){return(NULL)})
-    if(is.null(a)==F){
-      b=data.frame(titre_journal=character(),
-                   date=character(),
-                   contexte_gauche=character(),
-                   pivot=character(), 
-                   contexte_droit=character(), 
-                   stringsAsFactors=FALSE) 
-      for (i in 1:length(a$records.paper_title)) {
-        url_titre=str_c("<a href='",a$records.context[[i]]$page_url,"' target='_blank'>",a$records.paper_title[i],"</a>")
-        if(is.null(a$records.context[[i]]$pivot)){
-          a$records.context[[i]] = data.frame(pivot="",left_context="",right_context="",page_url="",page_num="")
-        }
-        b=rbind(b,cbind(url_titre,a$records.date[i],a$records.context[[i]]$left_context,a$records.context[[i]]$pivot,a$records.context[[i]]$right_context))
+    records = content(r,"parsed",encoding="UTF-8",simplifyVector=FALSE)$records
+    if(length(records)==0){break}
+    for (rec in records) {
+      ctx = tryCatch(content(GET(str_c(api_base,"/api/context"),query=c(list(ark=rec$ark,url=rec$url,terms=terme),periode,filtres),timeout(60)),"parsed",encoding="UTF-8",simplifyVector=FALSE),error=function(e) NULL)
+      if(!is.list(ctx) || !is.null(names(ctx)) || length(ctx)==0){
+        ctx = list(list(pivot="",left_context="",right_context="",page_url=rec$url))
       }
-      for (j in 1:length(b$V1)) {
-        b$V1[j]=HTML(b$V1[j])
+      for (h in ctx) {
+        lien = h$page_url %||% rec$url
+        if(lien==""){lien=rec$url}
+        ligne = data.frame(str_c("<a href='",lien,"' target='_blank'>",rec$paper_title %||% "","</a>"),rec$date %||% "",h$left_context %||% "",h$pivot %||% "",h$right_context %||% "",stringsAsFactors=FALSE)
+        colnames(ligne) = colnames(c)
+        c = bind_rows(c,ligne)
       }
-      colnames(b)=c("Titre du journal","Date de publication","Contexte gauche","Pivot","Contexte droit")
-      b=b[,-6]
-      c=bind_rows(c,b)
     }
-    else{b=NULL
-         c=NULL}
-  
-}
+  }
   gpt_context<<-paste(c[,2],c[,3],c[,4],c[,5])
   gpt_context<<- str_replace_all(gpt_context, "\\s+", " ")
   gpt_context<<- str_replace_all(gpt_context, "[^A-Za-z0-9.,?!;:()/ ]", "")
