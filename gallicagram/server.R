@@ -12,6 +12,7 @@ library(purrr)
 library(rvest)
 library(tidytext)
 library(shinybusy)
+library(shinyjs)
 library(ggthemes)
 library(RColorBrewer)
 library(cowplot)
@@ -745,10 +746,27 @@ cloudify<-function(input){
 
 
 
+# API Gallicagram : sur le serveur, GALLICAGRAM_API pointe vers l'API locale (ex. http://host.docker.internal:8000),
+# sinon on passe par l'URL publique
+api_base = Sys.getenv("GALLICAGRAM_API","https://shiny.ens-paris-saclay.fr/guni")
+
+# Appelle une route CSV de l'API ; renvoie NULL (avec une notification) si l'API est injoignable ou refuse la requête
+api_csv<-function(route,params){
+  r = tryCatch(GET(str_c(api_base,"/",route),query=params,timeout(300)),error=function(e) NULL)
+  if(is.null(r)){
+    showNotification("API Gallicagram injoignable",type="error")
+    return(NULL)
+  }
+  texte = content(r,"text",encoding="UTF-8")
+  if(status_code(r)!=200){
+    showNotification(texte,type="warning")
+    return(NULL)
+  }
+  read.csv(text=texte,stringsAsFactors=FALSE,encoding="UTF-8")
+}
+
 jokerize<-function(input){
   show_spinner(spin_id="ngram")
-  require("RSQLite")
-  require("DBI")
   mot<-str_remove_all(input$mot,"&.+")
   mot<-str_remove_all(mot,"[+].+")
   mot<-str_remove_all(mot,"[+]")
@@ -764,92 +782,14 @@ jokerize<-function(input){
   mot<-table$ngram[1]
   if(nb>1){for(x in 2:nb){mot<-str_c(mot," ",table$ngram[x])}}
   
-  if(input$doc_type==30){
-    if(nb>3){next}
-    if(nb<=3){
-      ngram_file<-str_c("/mnt/persistent/",nb+1,"gram_lemonde.db")
-      gram<-"gram"
-      if(nb==1){base<-read.csv("lemonde2.csv")}
-      if(nb==2){base<-read.csv("lemonde3.csv")}
-      if(nb==3){base<-read.csv("lemonde4.csv")}
-    }
-  }
-  
-  if(input$doc_type==2){
-    if(nb>4){next}
-    if(nb<=4){
-      ngram_file<-str_c("/mnt/persistent/",nb+1,"gram.db")
-      if(nb==1){gram<-"bigram"
-      base<-read.csv("base_livres_gallica_bigrammes.csv")}
-      if(nb==2){gram<-"trigram"
-      base<-read.csv("base_livres_gallica_trigrammes.csv")}
-      if(nb==3){gram<-"tetragram"
-      base<-read.csv("base_livres_gallica_tetragrammes.csv")}
-      if(nb==4){gram<-"pentagram"
-      base<-read.csv("base_livres_gallica_pentagrammes.csv")}
-    }
-  }
-  if(input$doc_type==1){
-    if(nb<=2){
-      ngram_file<-str_c("/mnt/persistent/",nb+1,"gram_presse.db")
-      gram<-"gram"
-      if(input$resolution=="Année"){
-        base<-read.csv("base_presse_annees_gallica_monogrammes.csv")}
-      if(input$resolution=="Mois"){
-        base<-read.csv("base_presse_mois_gallica_monogrammes.csv")}
-    }
-    if(nb>2){next}
-  }
-  
-  
-  con=dbConnect(RSQLite::SQLite(),dbname = ngram_file)
-  if(!dbExistsTable(con,"gram")){
-    next
-  }
-  
-  if(pos=="apres"){
-    query = dbSendQuery(con,str_c('select sum(n) as tot, ',gram,' from ',gram,' where annee between ',input$beginning,' and ',input$end,' and rowid in (select rowid from full_text where gram'," match '^",'"',mot,'"',"') group by ",gram,' order by tot desc limit ',20+input$nbJoker+input$stpw))
-  }
-  if(pos=="avant"){
-    query = dbSendQuery(con,str_c('select sum(n) as tot, ',gram,' from ',gram,' where annee between ',input$beginning,' and ',input$end,' and rowid in (select rowid from full_text where gram'," match '",'"',mot,'"', "') group by ",gram,' order by tot desc limit ',3000+input$nbJoker+input$stpw))
-  }
-  if(input$doc_type==30)
-  {
-    if(pos=="apres"){
-      query = dbSendQuery(con,str_c('select sum(n) as tot, gram from gram_mois where annee between ',input$beginning,' and ',input$end,' and rowid in (select rowid from full_text where gram'," match '^",'"',mot,'"',"') group by ",gram,' order by tot desc limit ',20+input$nbJoker+input$stpw))
-    }
-    if(pos=="avant"){
-      query = dbSendQuery(con,str_c('select sum(n) as tot, gram from gram_mois where annee between ',input$beginning,' and ',input$end,' and rowid in (select rowid from full_text where gram'," match '",'"',mot,'"', "') group by ",gram,' order by tot desc limit ',3000+input$nbJoker+input$stpw))
-    }
-  }
-  w = dbFetch(query)
-  dbDisconnect(con)
-  
-  stpw = read.csv("stopwords.csv",stringsAsFactors=F)[0:input$stpw,]
-  
-  colnames(w)<-c("tot","gram")
-  gram<-"gram"
-  
-  jokertable<-w
-  jokertable<-jokertable[str_detect(jokertable$gram,"&")==F,]
-  
-  if(pos=="apres"){
-    jokertable<-jokertable[str_detect(jokertable$gram,str_c("^",mot)),]
-    z = unlist(jokertable[gram]) %in% paste(mot,stpw$monogram)
-    jokertable<-jokertable[!z,]
-    jokertable<-jokertable[1:input$nbJoker,]
-  }
-  if(pos=="avant"){
-    jokertable<-jokertable[str_detect(jokertable$gram,str_c("^",mot))==F,]
-    paste(stpw$monogram,mot)
-    z = unlist(jokertable[gram]) %in% paste(stpw$monogram,mot)
-    jokertable<-jokertable[!z,]
-    jokertable<-jokertable[1:input$nbJoker,]
-  }
-  if(is.na(jokertable$tot[1])){
+  # '_' marque la position du mot cherché : "guerre _" (après) ou "_ guerre" (avant)
+  corpus = recode(as.character(input$doc_type),`1`="presse",`2`="livres",`30`="lemonde")
+  motif = if(pos=="apres") str_c(mot," _") else str_c("_ ",mot)
+  jokertable = api_csv("joker_ngram",list(corpus=corpus,mot=motif,from=input$beginning,to=input$end,
+                                          n_joker=input$nbJoker,stopwords=input$stpw))
+  if(is.null(jokertable) || nrow(jokertable)==0){
     jokertable<-data.frame(tot=0,gram=mot)
   }
-  jokertable<-jokertable[is.na(jokertable$tot)==F,]
   
   
   hide_spinner(spin_id = "ngram")
@@ -4023,7 +3963,7 @@ shinyServer(function(input, output,session){
       output$legende3<-renderText(str_c("Pages correspondant à la recherche : ", as.character(sum(df[["tableau_page"]]$count))))
     }
     
-    if(input$doc_type==1 | input$doc_type==2 | (input$doc_type == 3 & input$theme_presse==1) | input$doc_type==4 | input$doc_type==56 | input$doc_type %in% 66:76){output$legende=renderText(HTML(paste("Source : ","<a href = 'https://gallica.bnf.fr/', target=\'_blank\'> ","gallica.bnf.fr","</a>"),sep = ""))}
+    if(input$doc_type==1 | input$doc_type==2 | (input$doc_type == 3 & isTRUE(input$theme_presse==1)) | input$doc_type==4 | input$doc_type==56 | input$doc_type %in% 66:76){output$legende=renderText(HTML(paste("Source : ","<a href = 'https://gallica.bnf.fr/', target=\'_blank\'> ","gallica.bnf.fr","</a>"),sep = ""))}
     if(input$doc_type==5 | input$doc_type==9 | input$doc_type==10 | input$doc_type==12){output$legende=renderText(HTML(paste("Source : ","<a href = 'https://books.google.com/ngrams/', target=\'_blank\'> ","books.google.com/ngrams","</a>"),sep = ""))}
     if(input$doc_type==6 | input$doc_type==7){output$legende=renderText(HTML(paste("Source : ","<a href = 'https://www.europeana.eu/', target=\'_blank\'> ","europeana.eu","</a>"),sep = ""))}
     if(input$doc_type==8){output$legende=renderText(HTML(paste("Source : ","<a href = 'https://www.britishnewspaperarchive.co.uk/', target=\'_blank\'> ","britishnewspaperarchive.co.uk","</a>"),sep = ""))}
@@ -4042,7 +3982,7 @@ shinyServer(function(input, output,session){
     if(input$doc_type==26){output$legende=renderText(HTML(paste("Source : ","<a href = 'https://www.numistral.fr/', target=\'_blank\'> ","numistral.fr","</a>"),sep = ""))}
     if(input$doc_type==27){output$legende=renderText(HTML(paste("Source : ","<a href = 'https://www.bn-r.fr/', target=\'_blank\'> ","bn-r.fr","</a>"),sep = ""))}
     if(input$doc_type==28){output$legende=renderText(HTML(paste("Source : ","<a href = 'https://www.banq.qc.ca/', target=\'_blank\'> ","banq.qc.ca","</a>"),sep = ""))}
-    if(input$doc_type == 3 & input$theme_presse != 1){output$legende=renderText(HTML(paste("Source : ","<a href = 'https://gallica.bnf.fr/html/und/presse-et-revues/presse-et-revues', target=\'_blank\'> ","gallica.bnf.fr","</a>"),sep = ""))}
+    if(input$doc_type == 3 && input$theme_presse[1] != 1){output$legende=renderText(HTML(paste("Source : ","<a href = 'https://gallica.bnf.fr/html/und/presse-et-revues/presse-et-revues', target=\'_blank\'> ","gallica.bnf.fr","</a>"),sep = ""))}
     if(input$doc_type==29){output$legende=renderText(HTML(paste("Source : ","<a href = 'https://anno.onb.ac.at/', target=\'_blank\'> ","anno.onb.ac.at","</a>"),sep = ""))}
     if(input$doc_type==31){output$legende=renderText(HTML(paste("Source : ","<a href = 'https://www.lefigaro.fr/', target=\'_blank\'> ","lefigaro.fr","</a>"),sep = ""))}
     if(input$doc_type==30){output$legende=renderText(HTML(paste("Source : ","<a href = 'https://www.lemonde.fr/', target=\'_blank\'> ","lemonde.fr","</a>"),sep = ""))}
@@ -4088,7 +4028,7 @@ shinyServer(function(input, output,session){
     if(input$doc_type == 77 | input$doc_type == 78){output$legende1<-renderText("Corpus : films")}
     if(input$doc_type == 81){output$legende1<-renderText("Corpus : Rap français")}
     if(input$doc_type == 82){output$legende1<-renderText("Prénoms INSEE")}
-    if(input$doc_type == 3 & input$theme_presse == 1){
+    if(input$doc_type == 3 && isTRUE(input$theme_presse == 1)){
       liste_journaux<-read.csv("liste_journaux.csv",encoding="UTF-8")
       title<-liste_journaux$title[liste_journaux$ark==input$titres[1]]
       title=str_c("Corpus : ",title)
@@ -4098,12 +4038,12 @@ shinyServer(function(input, output,session){
         }}
       output$legende1<-renderText(paste(title))
     }
-    if(input$doc_type == 3 & as.integer(input$theme_presse>=2) & as.integer(input$theme_presse<=50)){
+    if(input$doc_type == 3 && as.integer(input$theme_presse[1])>=2 && as.integer(input$theme_presse[1])<=50){
       liste_themes<-read.csv("liste_themes.csv",encoding="UTF-8")
       title<-liste_themes$titre[as.character(liste_themes$num)==as.character(input$theme_presse)]
       output$legende1<-renderText(str_c("Corpus : ",title))
     }
-    if(input$doc_type == 3 & as.integer(input$theme_presse>=51)){
+    if(input$doc_type == 3 && as.integer(input$theme_presse[1])>=51){
       liste_departements<-read.csv("liste_departements.csv",encoding="UTF-8")
       title<-liste_departements$titre[as.character(liste_departements$num)==as.character(input$theme_presse)]
       output$legende1<-renderText(str_c("Corpus : ",title))

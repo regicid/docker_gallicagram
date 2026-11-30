@@ -7,13 +7,10 @@ extract_mot = function(mot){
 ngramize<-function(input,nouvrequette,gallicagram,agregator){
   library(glue)
   show_spinner(spin_id="ngram")
-  require("RSQLite")
-  require("DBI")
   from<-input$beginning
   to<-input$end
   resolution <- recode(input$resolution, "Année"="annee","Mois"="mois")
-  url_base = "https://shiny.ens-paris-saclay.fr/guni" #If you are not on the gallicagram server
-  if(Sys.info()["nodename"]=="shiny"){url_base = "http://127.0.0.1:8000"} #Use localhost when on shiny server
+  url_base = api_base #Défini dans server.R (GALLICAGRAM_API)
   if(input$doc_type==30 & input$cooccurrences){
     mots = str_split(input$mot,"&")[[1]]
     for(mot_cooccur in mots){
@@ -153,298 +150,56 @@ ngramize<-function(input,nouvrequette,gallicagram,agregator){
   
   increment<-1
   
+  # Corpus de l'API correspondant au doc_type (doc_type 0 : presse Gallica puis Le Monde ; 56 : presse puis livres)
+  corpus = recode(as.character(input$doc_type),`1`="presse",`2`="livres",`43`="ddb",`66`="figaro",`67`="huma",
+                  `68`="constitutionnel",`69`="paris",`70`="moniteur",`71`="temps",`72`="petit_journal",
+                  `73`="petit_parisien",`74`="journal_officiel",`75`="journal_des_debats",`76`="la_presse",
+                  `77`="subtitles",`78`="subtitles_en",`99`="american_stories")
+  if(gallicagram==1 | agregator==1){corpus="presse"}
+  if(gallicagram==2){corpus="lemonde"}
+  if(agregator==2){corpus="livres"}
+  api_resolution = recode(input$resolution,"Année"="annee","Mois"="mois","Semaine"="jour")
+  
+  # Toutes les dates de la période, y compris celles sans données (base NA)
+  if(input$resolution=="Année"){dates = from:to}
+  if(input$resolution=="Mois"){dates = paste0(rep(from:to,each=12),"/",sprintf("%02d",1:12))}
+  if(input$resolution=="Semaine"){dates = format(seq(as.Date(from),as.Date(to),by="day"),"%Y/%m/%d")}
+  
   for(mot1 in mots){
     
-        mots2 = str_split(mot1,"[+]")[[1]]
-    z = grep("^[aeiouéh]",mots2)
-    xxxx=str_c("l'",mots2[z])
-    if(length(z)>0){mots2=append(mots2,xxxx)}
-    mots2=mots2[!duplicated(mots2)]
+    mots2 = str_split(mot1,"[+]")[[1]]
+    voyelles = grep("^[aeiouéh]",mots2)
+    if(length(voyelles)>0){mots2=append(mots2,str_c("l'",mots2[voyelles]))}
+    mots2 = unique(sapply(mots2,extract_mot,USE.NAMES=FALSE))
     print(mots2)
-    increment2<-1
+    # Une requête par variante ('+') : les variantes peuvent avoir des longueurs différentes
+    w = list(data.frame(date=dates[0],count=numeric(0),base=numeric(0)))
     for(mot in mots2){
-      table<-unnest_tokens(as.data.frame(mot),ngram,mot, token = "ngrams", n = 1)
-      nb<-length(table$ngram)
-      mot<-table$ngram[1]
-      if(nb>1){for(x in 2:nb){mot<-str_c(mot," ",table$ngram[x])}}
-      if(input$doc_type==2 | (input$doc_type==56 & agregator==2)){
-        if(nb>5){z=data.frame(date=from:to, count=0, base=0,ratio=NA)
-        next}
-        if(nb<=5){
-          ngram_file<-str_c("/mnt/persistent/",nb,"gram.db")
-          if(nb==1){gram<-"gram"
-          base<-read.csv("base_livres_gallica_monogrammes.csv")}
-          if(nb==2){gram<-"gram"
-          base<-read.csv("base_livres_gallica_bigrammes.csv")}
-          if(nb==3){gram<-"gram"
-          base<-read.csv("base_livres_gallica_trigrammes.csv")}
-          if(nb==4){gram<-"gram"
-          base<-read.csv("base_livres_gallica_tetragrammes.csv")}
-          if(nb==5){gram<-"gram"
-          base<-read.csv("base_livres_gallica_pentagrammes.csv")}
-        }
-      }
-      if(input$doc_type==1 | gallicagram==1 | (input$doc_type==56 & agregator==1)){
-        if(nb<=3){
-          ngram_file<-str_c("/mnt/persistent/",nb,"gram_presse.db")
-          gram<-"gram"
-          if(input$resolution=="Année"){
-            base<-read.csv("base_presse_annees_gallica_monogrammes.csv")}
-          if(input$resolution=="Mois"){
-            base<-read.csv("base_presse_mois_gallica_monogrammes.csv")}
-        }
-        if(nb>3){z=data.frame(date=from:to, count=0, base=0,ratio=0)
-        next}
-      }
-      if(input$doc_type %in% 77:78){
-        if(nb<3){
-        gram<-"gram"
-        if(input$doc_type==77){ngram_file=str_c("/mnt/persistent/",nb,"gram_subtitles.db")
-        base=read.csv(str_c("subtitles",nb,".csv"))}
-        if(input$doc_type==78){ngram_file=str_c("/mnt/persistent/",nb,"gram_subtitles_en.db")
-        base=read.csv(str_c("subtitles_en",nb,".csv"))}
-        colnames(base)<-c("base","date")
-        }
-        else{z=data.frame(date=from:to, count=0, base=0,ratio=NA)
-          next}
-      }
-      if((input$doc_type==30&input$cooccurrences==FALSE) | gallicagram==2){
-        if(nb<=4){
-        gram<-"gram"
-        ngram_file<-str_c("/mnt/persistent/",nb,"gram_lemonde.db")
-        base<-read.csv(str_c("lemonde",nb,".csv"))
-        }
-        base$mois[str_length(base$mois)==1]<-str_c("0",base$mois[str_length(base$mois)==1])
-        base$jour[str_length(base$jour)==1]<-str_c("0",base$jour[str_length(base$jour)==1])
-        if(input$resolution=="Année"){
-          base<-base%>%group_by(annee)%>%summarise(n = sum(n))
-          colnames(base)<-c("date","base")}
-        if(input$resolution=="Mois"){
-          base<-base%>%group_by(annee,mois)%>%summarise(n = sum(n))
-          base<-cbind(str_c(base$annee,"/",base$mois),base$n)
-          colnames(base)<-c("date","base")}
-        if(input$resolution=="Semaine"){
-          base<-cbind(str_c(base$annee,"/",base$mois,"/",base$jour),base$n)
-          colnames(base)<-c("date","base")}
-      if(nb>4){z=data.frame(date=from:to, count=0, base=0,ratio=NA)
-      next}
-      }
-      if( input$doc_type %in% 66:76){
-        if(nb<=2){
-          gram<-"gram"
-          if(input$doc_type==66){ngram_file=str_c("/mnt/persistent/",nb,"gram_figaro.db")
-          base=read.csv(str_c("figaro",nb,".csv"))}
-          if(input$doc_type==67){ngram_file<-str_c("/mnt/persistent/",nb,"gram_huma.db")
-            base <- read.csv(str_c("humanite",nb,".csv"))}
-          if(input$doc_type==68){ngram_file<-str_c("/mnt/persistent/",nb,"gram_constitutionnel.db")
-          base <- read.csv(str_c("constitutionnel",nb,".csv"))}
-          if(input$doc_type==69){ngram_file <-str_c ("/mnt/persistent/",nb,"gram_paris.db")
-          base <- read.csv(str_c("paris",nb,".csv"))}
-          if(input$doc_type==70){ngram_file=str_c("/mnt/persistent/",nb,"gram_moniteur.db")
-          base=read.csv(str_c("moniteur",nb,".csv"))}
-          if(input$doc_type==71){ngram_file=str_c("/mnt/persistent/",nb,"gram_temps.db")
-          base=read.csv(str_c("temps",nb,".csv"))}
-          if(input$doc_type==72){ngram_file=str_c("/mnt/persistent/",nb,"gram_petit_journal.db")
-          base=read.csv(str_c("petit_journal",nb,".csv"))}
-          if(input$doc_type==73){ngram_file=str_c("/mnt/persistent/",nb,"gram_petit_parisien.db")
-          base=read.csv(str_c("petit_parisien",nb,".csv"))}
-          if(input$doc_type==74){ngram_file=str_c("/mnt/persistent/",nb,"gram_journal_officiel.db")
-          base=read.csv(str_c("journal_officiel",nb,".csv"))}
-          if(input$doc_type==75){ngram_file=str_c("/mnt/persistent/",nb,"gram_journal_des_debats.db")
-          base=read.csv(str_c("journal_des_debats",nb,".csv"))}
-          if(input$doc_type==76){ngram_file=str_c("/mnt/persistent/",nb,"gram_la_presse.db")
-          base=read.csv(str_c("la_presse",nb,".csv"))}
-          
-          base$mois[str_length(base$mois)==1]<-str_c("0",base$mois[str_length(base$mois)==1])
-          base$jour[str_length(base$jour)==1]<-str_c("0",base$jour[str_length(base$jour)==1])
-          if(input$resolution=="Année"){
-            base<-base%>%group_by(annee)%>%summarise(n = sum(n))
-            colnames(base)<-c("date","base")}
-          if(input$resolution=="Mois"){
-            base<-base%>%group_by(annee,mois)%>%summarise(n = sum(n))
-            base<-cbind(str_c(base$annee,"/",base$mois),base$n)
-            colnames(base)<-c("date","base")}
-          if(input$resolution=="Semaine"){
-            base<-cbind(str_c(base$annee,"/",base$mois,"/",base$jour),base$n)
-            colnames(base)<-c("date","base")}
-        }
-        if(nb>2){z=data.frame(date=from:to, count=0, base=0,ratio=NA)
-        next}
-      }
-      if(input$doc_type == 43){
-        if(nb<=2){
-          ngram_file<-str_c("/mnt/persistent/",nb,"gram_ddb.db")
-          gram<-"gram"
-          base<-read.csv(str_c("ddb",nb,".csv"))
-          if(input$resolution == "Année"){
-            base = base %>% group_by(annee) %>% summarise(base=sum(n))
-            colnames(base)[1] = "date"
-            #base$date = as.character(base$date)
-          } else{
-          zz = base$mois < 10
-          base$mois[zz] = paste("0",base$mois[zz],sep="")
-          base$date = paste(base$annee,base$mois,sep="/")
-          base = base[c("n","date")]
-          colnames(base)[1] = "base"}
-        }
-      }
-      if(input$doc_type == 99){
-        if(nb<4){
-        ngram_file<-str_c("/mnt/persistent/",nb,"gram_american_stories.db")
-        gram<-"gram"
-        base<-read.csv(str_c("american_stories",nb,".csv"))
-        colnames(base) = c("base","date")}
-        else{z=data.frame(date=from:to, count=0, base=0,ratio=NA)
-        next}
-      }
-      
-      base<-as.data.frame(base)
-
-      if(input$resolution=="Année"){
-        base<-base[base$date<=to,]
-        base<-base[base$date>=from,]
-      }
-      if(input$resolution=="Mois"){
-        base<-base[base$date<=str_c(to,"/12"),]
-        base<-base[base$date>=str_c(from,"/01"),]
-      }
-      
-      if(input$resolution=="Semaine"){
-        base<-base[base[,"date"]<=to,]
-        base<-base[base[,"date"]>=from,]
-      }
-
-      con=dbConnect(RSQLite::SQLite(),dbname = ngram_file)
-      if(!dbExistsTable(con,"gram")){
-        z=data.frame(date=from:to, count=0, base=0,ratio=NA)
-        next
-      }
-      
-      if(input$doc_type==2 | (input$doc_type==56 & agregator==2)){
-        query = dbSendQuery(con,str_c('SELECT n,annee FROM ',gram,' WHERE annee BETWEEN ',from," AND ",to ,' AND ',gram,'="',mot,'"'))
-        w = dbFetch(query)
-        print(w)
-      }
-      if((input$doc_type==1 | (input$doc_type==30&input$cooccurrences==FALSE) | input$doc_type==0 |
-          input$doc_type %in% 66:76 | input$doc_type %in% 77:78 | input$doc_type==43 | (input$doc_type==99&nb<4)|
-          (input$doc_type==56 & agregator==1)) & input$resolution=="Année"){
-        #q=str_c('SELECT n,annee FROM gram',' WHERE annee BETWEEN ',from," AND ",to ,' AND ',gram,'="',mot,'"')
-        q=str_c('SELECT sum(n),annee FROM gram',' WHERE annee BETWEEN ',from," AND ",to ,' AND ',gram,'="',mot,'" group by annee')
-        if((input$doc_type==30&input$cooccurrences==FALSE) | input$doc_type %in% 66:76){
-          q=str_c('SELECT sum(n),gram,annee,mois FROM gram_mois',' WHERE annee BETWEEN ',from," AND ",to ,' AND ',gram,'="',mot,'" group by annee')
-        }
-        query = dbSendQuery(con,q)
-        w = dbFetch(query)
-        if(input$doc_type==30 | input$doc_type %in% 66:76){
-          w<-w[,-2]
-          w<-w[,-3]
-          
-        }
-        colnames(w)<-c("n","annee")
-        w = group_by(w,annee) %>% summarise(n = sum(as.integer(n)))
-        w$annee = as.integer(w$annee)
-      }
-      if((input$doc_type==1 | (input$doc_type==30&input$cooccurrences==FALSE) | input$doc_type==0 | input$doc_type==43| input$doc_type %in% 66:76)  & input$resolution=="Mois"){
-        # q=str_c('SELECT * FROM gram',' WHERE annee BETWEEN ',from," AND ",to ,' AND ',gram,'="',mot,'"')
-        q=str_c('SELECT sum(n),annee,mois FROM gram',' WHERE annee BETWEEN ',from," AND ",to ,' AND ',gram,'="',mot,'" group by annee,mois')
-        if(input$doc_type==30 | input$doc_type %in% 66:76){
-          q=str_c('SELECT * FROM gram_mois',' WHERE annee BETWEEN ',from," AND ",to ,' AND ',gram,'="',mot,'"')
-          
-        }
-        query = dbSendQuery(con,q)
-        w = dbFetch(query)
-        if(input$doc_type==30 | input$doc_type %in% 66:76){
-          w<-w[,-2]
-        }
-        colnames(w)<-c("n","annee","mois")
-        w$n = as.integer(w$n)
-        if(length(w$mois)>0){
-          for (i in 1:length(w$mois)) {if(str_length(w$mois[i])==1){w$mois[i]<-str_c("0",w$mois[i])}}
-        }
-        w$annee<-str_c(w$annee,"/",w$mois)
-        w<-w[,-3]
-      }
-      
-      if((input$doc_type==30 | input$doc_type %in% 66:76 ) &
-          input$resolution=="Semaine"){
-        q=str_c('SELECT * FROM gram',' WHERE annee BETWEEN ',str_split(from,"/")[[1]][1]," AND ",str_split(to,"/")[[1]][1] ,' AND ',gram,'="',mot,'"')
-        query = dbSendQuery(con,q)
-        w = dbFetch(query)
-        w<-w[,-2]
-        w$n = as.integer(w$n)
-        if(length(w$mois)>0){
-        for (i in 1:length(w$mois)) {if(str_length(w$mois[i])==1){w$mois[i]<-str_c("0",w$mois[i])}
-          if(str_length(w$jour[i])==1){w$jour[i]<-str_c("0",w$jour[i])}}
-        }
-        w$annee<-str_c(w$annee,"/",w$mois,"/",w$jour)
-        w<-w[,-3]
-        w<-w[,-3]
-      }
-      
-      dbDisconnect(con)
-    
-      if(input$resolution=="Année"){
-        y=data.frame(annee=from:to, n=0)
-      }
-      if(input$resolution=="Mois"){
-        y=data.frame(annee="AAAA/MM", n=0)
-        for (i in str_split(from,"/")[[1]][1]:str_split(to,"/")[[1]][1]) {
-          for (j in 1:12) {
-            if(j<=9){k=str_c(0,j)}
-            else{k=j}
-            zz=as.data.frame(cbind(str_c(i,"/",k),0))
-            colnames(zz)=c("annee","n")
-            zz$n<-as.integer(zz$n)
-            y=bind_rows(y,zz)
-          }
-          
-        }
-        y<-y[-1,]
-      }
-      if(input$resolution=="Semaine"){
-        y=data.frame(annee=seq(as.Date(from),as.Date(to),by="day"), n=0)
-        y$annee<-str_replace_all(y$annee,"-","/")
-      }
-
-      w=left_join(y,w,by="annee")
-      
-      w<-w[,-2]
-      w<-w[,-3]
-      colnames(w)=c("date","count")
-      w$count[is.na(w$count)]<-0
-      w<-w%>%group_by(date)%>%summarise(count = sum(count))
-
-      
-      w = left_join(w,as.data.frame(base),by="date")
-      
-      w$base<-as.numeric(w$base)
-      if(input$resolution=="Semaine"){
-        w$date<-as.Date(w$date)
-        w<-w%>%
-          summarise_by_time(
-            .date_var = date,
-            .by       = "week",
-            count  = sum(count),
-            base=sum(base)
-          )
-        w$date<-str_replace_all(w$date,"-","/")
-      }
-      w$ratio=w$count/w$base
-      #On laisse les NA
-      #w$ratio[is.na(w$ratio)]<-0
-      #w$ratio[is.infinite(w$ratio)]<-0
-      if(increment2==1){z=w}
-      else
-      {
-        z$count=z$count+w$count
-        z$base[is.na(z$base)]<-0
-        if(sum(z$base)==0){z$base=w$base}
-        z$ratio=z$ratio+w$ratio
-      }
-      increment2=increment2+1
+      df = api_csv("query_ngram",list(corpus=corpus,mot=mot,from=str_remove_all(from,"/"),to=str_remove_all(to,"/"),
+                                      resolution=api_resolution))
+      if(is.null(df) || nrow(df)==0){next}
+      if(input$resolution=="Année"){df$date = df$annee}
+      if(input$resolution=="Mois"){df$date = str_c(df$annee,"/",sprintf("%02d",df$mois))}
+      if(input$resolution=="Semaine"){df$date = str_c(df$annee,"/",sprintf("%02d",df$mois),"/",sprintf("%02d",df$jour))}
+      w[[length(w)+1]] = data.frame(date=df$date,count=df$n,base=as.numeric(df$total))
     }
-    #z$ratio[is.na(z$ratio)]<-0
-    #z$ratio[is.infinite(z$ratio)]<-0
+    # Les variantes s'additionnent (comptes et fréquences) ; la base est celle de la première variante
+    w = bind_rows(w) %>% mutate(ratio=count/base) %>% group_by(date) %>%
+      summarise(count=sum(count),base=first(base),ratio=sum(ratio))
+    z = left_join(data.frame(date=dates),w,by="date")
+    z$count[is.na(z$count)]<-0
+    if(input$resolution=="Semaine"){
+      z$date<-as.Date(z$date)
+      z<-z%>%
+        summarise_by_time(
+          .date_var = date,
+          .by       = "week",
+          count  = sum(count),
+          base=sum(base,na.rm=TRUE) #Jours sans parution ignorés
+        )
+      z$date<-str_replace_all(z$date,"-","/")
+      z$ratio=z$count/z$base
+    }
     z$mot<-mot1
     mot2<-mot1
     or<-""

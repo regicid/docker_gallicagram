@@ -25,7 +25,7 @@ RUN R -e "options(repos = c(CRAN = 'https://packagemanager.posit.co/cran/__linux
     install.packages(c( \
       'shiny','rmarkdown','ggplot2','plotly','stringr','Hmisc','xml2','shinythemes', \
       'htmlwidgets','httr','ngramr','dplyr','htmltools','shinyWidgets','purrr', \
-      'RSelenium','rvest','rclipboard','RSQLite','tidytext','DBI','shinybusy', \
+      'RSelenium','rvest','rclipboard','tidytext','shinybusy', \
       'lubridate','ggthemes','RColorBrewer','cowplot','scales', \
       'shinyjs','gtrendsR','timetk','jsonlite','ggwordcloud','FactoMineR','chron', \
       'tidyr','shinyalert','factoextra','bezier','doParallel','crul' \
@@ -35,7 +35,7 @@ RUN R -e "options(repos = c(CRAN = 'https://packagemanager.posit.co/cran/__linux
 # instead of discovering it at the ShinyProxy timeout.
 RUN R -e "pkgs <- c('shiny','rmarkdown','ggplot2','plotly','stringr','Hmisc','xml2','shinythemes', \
       'htmlwidgets','httr','ngramr','dplyr','htmltools','shinyWidgets','purrr', \
-      'RSelenium','rvest','rclipboard','RSQLite','tidytext','DBI','shinybusy', \
+      'RSelenium','rvest','rclipboard','tidytext','shinybusy', \
       'lubridate','ggthemes','RColorBrewer','cowplot','scales', \
       'shinyjs','gtrendsR','timetk','jsonlite','ggwordcloud','FactoMineR','chron', \
       'tidyr','shinyalert','factoextra','bezier','doParallel','crul'); \
